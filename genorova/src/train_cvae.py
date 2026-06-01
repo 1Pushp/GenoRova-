@@ -606,12 +606,11 @@ class StepLogger:
 # ===========================================================================
 
 def get_beta(global_step: int, cfg: TrainConfig, steps_per_epoch: int) -> float:
-    """Slow step-based KL beta warmup capped at 0.1."""
+    """Slow step-based KL beta warmup capped at 0.01."""
     # Slow linear beta warmup from step 0 over first 50% of training steps.
-    beta_max = 0.1
     total_steps = cfg.epochs * steps_per_epoch
     warmup_steps = total_steps * 0.5
-    beta = min(beta_max, (global_step / max(warmup_steps, 1)) * beta_max)
+    beta = min(0.01, (global_step / max(warmup_steps, 1)) * 0.01)
     return beta
 
 
@@ -639,6 +638,7 @@ def compute_cvae_loss(
         recon_logits.reshape(batch_size * seq_len, vocab_size),
         tgt.reshape(batch_size * seq_len),
     )
+    recon_loss = torch.clamp(recon_loss, max=50.0)
 
     kl_loss = (-0.5 * (1.0 + log_var - mu.pow(2) - log_var.exp())).mean()
     raw_kl_loss = kl_loss
@@ -664,7 +664,7 @@ def build_warmup_flat_scheduler(optimizer, cfg: TrainConfig,
         warmup_steps = warmup_epochs * steps_per_epoch
         if current_step < warmup_steps:
             return float(current_step) / float(max(1, warmup_steps))
-        return 1.0
+        return 0.1   # cap effective LR at 10% of configured LR
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
 
@@ -726,6 +726,8 @@ def train_one_epoch(model: CVAE, loader: DataLoader,
             weight = (end - start) / full_batch
             mb_tokens = tokens[start:end]
             mb_props = props[start:end]
+            if skip_batch:
+                continue
 
             with torch.amp.autocast("cuda", enabled=use_amp):
                 out  = model(mb_tokens, mb_props)
@@ -736,8 +738,9 @@ def train_one_epoch(model: CVAE, loader: DataLoader,
                     beta=beta, lambda_prop=cfg.lambda_prop,
                     criterion=criterion, kl_free_bits=cfg.kl_free_bits,
                 )
-                loss = loss_dict["loss"]
-                scaled_loss = loss * weight
+                total_loss = loss_dict["loss"]
+                loss = total_loss
+                scaled_loss = total_loss * weight
 
             if torch.isnan(loss) or torch.isinf(loss):
                 consecutive_nan += 1
@@ -750,6 +753,17 @@ def train_one_epoch(model: CVAE, loader: DataLoader,
                     break
                 skip_batch = True
                 break
+            if total_loss.item() > 100.0:
+                print(f"[SPIKE] Loss={total_loss.item():.1f} at step {global_step} — resetting optimizer")
+                optimizer.zero_grad()
+                for group in optimizer.param_groups:
+                    for p in group['params']:
+                        if p.grad is not None:
+                            p.grad.zero_()
+                # Loss spike detected: reset optimizer momentum and skip this batch.
+                optimizer.state.clear()
+                skip_batch = True
+                continue
             scaler.scale(scaled_loss).backward()
             for key in metric_sums:
                 metric_sums[key] += float(loss_dict[key].detach()) * weight

@@ -9,8 +9,14 @@ from train_cvae import CVAETokenizer
 from models.cvae import CVAE
 from admet.scorer import score_batch as _score_batch, score_smiles as _score_smiles
 
-GENOROVA_DIR = Path(__file__).resolve().parent.parent
-CKPT_PATH = GENOROVA_DIR / "outputs" / "checkpoints" / "best.pt"
+# Checkpoint path resolution — prefer repo root, fallback to genorova/
+_HERE = Path(__file__).resolve().parent          # genorova/api/
+_ROOT = _HERE.parent.parent                       # repo root
+GENOROVA_DIR = _HERE.parent                       # genorova/
+
+CKPT_PATH = _ROOT / "outputs" / "checkpoints" / "best.pt"
+if not CKPT_PATH.exists():
+    CKPT_PATH = GENOROVA_DIR / "outputs" / "checkpoints" / "best.pt"
 
 
 def _read_checkpoint_meta(path: str) -> dict:
@@ -218,9 +224,7 @@ async def serve_dashboard():
 
 @app.get("/health", tags=["System"])
 def health():
-    ckpt_exists = (
-        GENOROVA_DIR / "outputs" / "checkpoints" / "best.pt"
-    ).exists()
+    ckpt_exists = CKPT_PATH.exists()
     return {
         "status": "ok",
         "version": "1.0.0",
