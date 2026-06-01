@@ -657,14 +657,13 @@ def compute_cvae_loss(
 
 def build_warmup_flat_scheduler(optimizer, cfg: TrainConfig,
                                 steps_per_epoch: int):
-    """Step-level LambdaLR: linear warmup, then flat LR."""
-    warmup_epochs = cfg.warmup_epochs
+    """Step-based LambdaLR: 2000-step linear warmup, then flat LR at 5% cap."""
 
     def lr_lambda(current_step: int) -> float:
-        warmup_steps = warmup_epochs * steps_per_epoch
+        warmup_steps = 2000  # Fixed 2000 steps only (not epoch-based)
         if current_step < warmup_steps:
             return float(current_step) / float(max(1, warmup_steps))
-        return 0.1   # cap effective LR at 10% of configured LR
+        return 0.05   # cap effective LR at 5% of configured LR (e.g. 0.001 * 0.05 = 0.000005)
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
 
@@ -1059,7 +1058,7 @@ def parse_args() -> TrainConfig:
     parser.add_argument("--save-every",    type=int,   default=5)
     parser.add_argument("--val-gen-n",     type=int,   default=50)
     parser.add_argument("--max-moses",     type=int,   default=50_000)
-    parser.add_argument("--warmup-epochs", type=int,   default=5)
+    parser.add_argument("--warmup-epochs", type=int,   default=0)
     parser.add_argument("--log-every-n-steps", type=int, default=100,
                         dest="log_every_n_steps")
     parser.add_argument(
