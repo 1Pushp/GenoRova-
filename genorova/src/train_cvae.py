@@ -129,7 +129,7 @@ class TrainConfig:
     label_smoothing: float = 0.1
     grad_clip:      float = 1.0
     warmup_epochs:  int   = 5     # LR warmup; beta uses step-based slow warmup
-    kl_free_bits:   float = 0.5
+    kl_free_bits:   float = 0.03
     kl_cycle_len:   int   = 10
     lambda_prop:    float = 0.5
 
@@ -653,10 +653,14 @@ def compute_cvae_loss(
     )
     recon_loss = torch.clamp(recon_loss, max=50.0)
 
-    kl_loss = (-0.5 * (1.0 + log_var - mu.pow(2) - log_var.exp())).mean()
+    kl_per_dim = -0.5 * (1.0 + log_var - mu.pow(2) - log_var.exp())
+    # Free bits: clamp each dim's KL to a minimum floor so the encoder
+    # gets `free_bits` nats per dim "for free" and stops collapsing dims.
+    kl_per_dim = torch.clamp(kl_per_dim, min=kl_free_bits)
+    kl_loss = kl_per_dim.sum(dim=1).mean()
     raw_kl_loss = kl_loss
     prop_loss = nn.functional.mse_loss(pred_props, true_props)
-    kl_loss = torch.clamp(kl_loss, max=50.0)
+    kl_loss = torch.clamp(kl_loss, max=120.0)   # sum-scale, headroom over ~15 baseline
     total_loss = recon_loss + beta * kl_loss + lambda_prop * prop_loss
 
     return {
@@ -1067,7 +1071,7 @@ def parse_args() -> TrainConfig:
     parser.add_argument("--label-smoothing", type=float, default=0.1)
     parser.add_argument("--dropout",       type=float, default=0.15)
     parser.add_argument("--grad-clip",     type=float, default=1.0)
-    parser.add_argument("--kl-free-bits",  type=float, default=0.5)
+    parser.add_argument("--kl-free-bits",  type=float, default=0.03)
     parser.add_argument("--save-every",    type=int,   default=5)
     parser.add_argument("--val-gen-n",     type=int,   default=50)
     parser.add_argument("--max-moses",     type=int,   default=50_000)
