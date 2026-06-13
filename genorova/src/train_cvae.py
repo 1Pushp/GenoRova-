@@ -653,14 +653,20 @@ def compute_cvae_loss(
     )
     recon_loss = torch.clamp(recon_loss, max=50.0)
 
-    kl_per_dim = -0.5 * (1.0 + log_var - mu.pow(2) - log_var.exp())
-    # Free bits: clamp each dim's KL to a minimum floor so the encoder
-    # gets `free_bits` nats per dim "for free" and stops collapsing dims.
-    kl_per_dim = torch.clamp(kl_per_dim, min=kl_free_bits)
-    kl_loss = kl_per_dim.sum(dim=1).mean()
+    kl_per_dim = -0.5 * (1.0 + log_var - mu.pow(2) - log_var.exp())  # [B, D]
+    # Free bits (Kingma et al.): floor the BATCH-AGGREGATED per-dim KL, not
+    # each sample's per-dim KL independently. Average over the batch first,
+    # then give each dim `kl_free_bits` nats "for free"; dims above the floor
+    # still pay their full KL, so high-KL dims keep getting penalized.
+    kl_per_dim = kl_per_dim.mean(dim=0)                              # [D]
+    kl_loss = torch.clamp(kl_per_dim, min=kl_free_bits).sum()
     raw_kl_loss = kl_loss
     prop_loss = nn.functional.mse_loss(pred_props, true_props)
-    kl_loss = torch.clamp(kl_loss, max=120.0)   # sum-scale, headroom over ~15 baseline
+    # Diagnostic headroom: a low outer clamp ZEROES the KL gradient whenever
+    # KL exceeds it, which prevents beta from ever pulling KL back down. Raise
+    # to 2000 so the true KL trajectory stays visible and gradients keep
+    # flowing; beta (ramping to 0.08 over 6 epochs) does the real regularizing.
+    kl_loss = torch.clamp(kl_loss, max=2000.0)
     total_loss = recon_loss + beta * kl_loss + lambda_prop * prop_loss
 
     return {
