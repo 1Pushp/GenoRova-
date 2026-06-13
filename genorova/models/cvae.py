@@ -319,6 +319,13 @@ class CVAE(nn.Module):
             z_cond  [B, latent_dim + prop_dim]
         """
         mu, log_var = self.smiles_encoder(tokens)
+        # Clamp log_var BEFORE reparameterization and any KL computation so
+        # exp(log_var) is bounded to [exp(-10), exp(10)] = [4.5e-5, 22026].
+        # Clamping kl_loss after the fact zeros its gradient once KL is large,
+        # letting log_var drift toward overflow with no corrective signal;
+        # clamping log_var here keeps gradients flowing inside [-10, 10] and
+        # prevents the exp() overflow that produced inf/nan KL explosions.
+        log_var     = torch.clamp(log_var, min=-10.0, max=10.0)
         z_cond      = self._build_z_cond(mu, log_var, properties)
         return mu, log_var, z_cond
 
