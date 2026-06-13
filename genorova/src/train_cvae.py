@@ -112,6 +112,10 @@ class TrainConfig:
     max_rows:       int   = 0       # 0 = use all rows; >0 caps dataset for smoke tests
     data_path: Optional[str] = None
 
+    # Representation: "bpe" = SMILES BPE tokenizer (default), "selfies" = SELFIES
+    tokenizer_type: str = "bpe"
+    selfies_vocab:  str = "genorova/tokenizer/genorova_selfies_vocab.json"
+
     # Model
     vocab_size:  int   = 1000
     latent_dim:  int   = 512
@@ -264,9 +268,14 @@ class MoleculeDataset(Dataset):
     def __init__(self,
                  smiles:    list[str],
                  props_raw: np.ndarray,          # [N, 4] un-normalised
-                 tokenizer: CVAETokenizer,
+                 tokenizer,
                  prop_mean: Optional[np.ndarray] = None,
-                 prop_std:  Optional[np.ndarray] = None):
+                 prop_std:  Optional[np.ndarray] = None,
+                 encode_strings: Optional[list[str]] = None,
+                 max_len: Optional[int] = None):
+        # `smiles` is always the SMILES list (used for the novelty set and the
+        # 'smiles' field). In SELFIES mode, `encode_strings` holds the SELFIES
+        # column that is actually tokenised; SMILES stays human-readable.
         self.smiles    = smiles
         self.tokenizer = tokenizer
 
@@ -281,10 +290,32 @@ class MoleculeDataset(Dataset):
         props_norm = (props_raw - self.prop_mean) / self.prop_std
         self.props  = torch.from_numpy(props_norm).float()
 
-        # Pre-tokenise all SMILES (done once at init, stored in RAM)
-        print(f"  Tokenising {len(smiles):,} SMILES...")
-        token_arr   = tokenizer.encode_batch(smiles)   # [N, max_len]
-        self.tokens = torch.from_numpy(token_arr).long()
+        # Pre-tokenise all sequences (done once at init, stored in RAM)
+        to_encode = encode_strings if encode_strings is not None else smiles
+        label     = "SELFIES" if encode_strings is not None else "SMILES"
+        print(f"  Tokenising {len(to_encode):,} {label}...")
+        token_out   = tokenizer.encode_batch(to_encode)
+        self.tokens = self._to_token_tensor(token_out, tokenizer.pad_id, max_len)
+
+    @staticmethod
+    def _to_token_tensor(token_out, pad_id: int,
+                         max_len: Optional[int]) -> torch.Tensor:
+        """
+        Build an [N, L] long tensor from encode_batch output.
+
+        CVAETokenizer (BPE) returns a pre-padded np.ndarray. SelfiesTokenizer
+        returns a list of variable-length id lists, which we pad (or truncate)
+        to max_len here so the rest of the pipeline is unchanged.
+        """
+        if isinstance(token_out, np.ndarray):
+            return torch.from_numpy(token_out).long()
+        if max_len is None:
+            max_len = max(len(seq) for seq in token_out)
+        arr = np.full((len(token_out), max_len), pad_id, dtype=np.int64)
+        for i, seq in enumerate(token_out):
+            seq = seq[:max_len]
+            arr[i, :len(seq)] = seq
+        return torch.from_numpy(arr).long()
 
     def __len__(self) -> int:
         return len(self.smiles)
@@ -355,8 +386,82 @@ def _load_moses_csv(path: Path, max_rows: int) -> tuple[list[str], np.ndarray]:
     return valid_smi, props
 
 
+def _load_selfies_csv(path: Path) -> tuple[list[str], list[str], np.ndarray]:
+    """
+    Load the SELFIES dataset CSV produced by convert_to_selfies.py.
+
+    Columns: smiles, selfies, qed, logp, mol_weight, sa_score.
+    Returns (smiles_list, selfies_list, props_array [N, 4]). SMILES is kept for
+    the novelty set; SELFIES is what actually gets tokenised for training.
+    """
+    df = pd.read_csv(path)
+    df = df.dropna(subset=["smiles", "selfies"]).copy()
+    df["smiles"]  = df["smiles"].str.strip()
+    df["selfies"] = df["selfies"].str.strip()
+    if "sa_score" not in df.columns:
+        df["sa_score"] = 2.0
+    df["sa_score"] = df["sa_score"].fillna(2.0)
+    df = df.dropna(subset=["qed", "logp", "mol_weight"])
+    smiles  = df["smiles"].tolist()
+    selfies = df["selfies"].tolist()
+    props   = df[["qed", "logp", "mol_weight", "sa_score"]].values.astype(np.float32)
+    return smiles, selfies, props
+
+
+def _build_selfies_dataloaders(cfg: TrainConfig, tokenizer
+                               ) -> tuple[DataLoader, DataLoader, set[str]]:
+    """
+    SELFIES-mode data loading. Tokenises the 'selfies' column but keeps the
+    'smiles' column as the novelty set (generation decodes SELFIES -> SMILES,
+    so novelty is still measured against training SMILES).
+    """
+    default_path = DATA_DIR / "cleaned_molecules_v3_selfies.csv"
+    path = Path(cfg.data_path).resolve() if cfg.data_path else default_path
+    if not path.exists():
+        sys.exit(f"[ERROR] SELFIES dataset not found: {path}\n"
+                 "Run: python convert_to_selfies.py first.")
+
+    print(f"[DATA] SELFIES mode - loading {path.name}")
+    smiles, selfies, props_all = _load_selfies_csv(path)
+
+    if cfg.max_rows > 0 and len(smiles) > cfg.max_rows:
+        smiles    = smiles[:cfg.max_rows]
+        selfies   = selfies[:cfg.max_rows]
+        props_all = props_all[:cfg.max_rows]
+        print(f"  [max-rows] Capped to {cfg.max_rows:,} rows for smoke test")
+    print(f"  Total: {len(smiles):,} molecules "
+          f"(SELFIES tokens, SMILES novelty set)\n")
+
+    # Train / val split (mirrors the SMILES path)
+    n_val   = max(1, int(len(smiles) * cfg.val_fraction))
+    n_train = len(smiles) - n_val
+    idx     = np.random.permutation(len(smiles))
+    tr_idx, val_idx = idx[:n_train], idx[n_train:]
+
+    tr_smi  = [smiles[i]  for i in tr_idx];  val_smi = [smiles[i]  for i in val_idx]
+    tr_sf   = [selfies[i] for i in tr_idx];  val_sf  = [selfies[i] for i in val_idx]
+    tr_props  = props_all[tr_idx]
+    val_props = props_all[val_idx]
+
+    train_ds = MoleculeDataset(tr_smi, tr_props, tokenizer,
+                               encode_strings=tr_sf, max_len=cfg.max_seq_len)
+    val_ds   = MoleculeDataset(val_smi, val_props, tokenizer,
+                               prop_mean=train_ds.prop_mean,
+                               prop_std=train_ds.prop_std,
+                               encode_strings=val_sf, max_len=cfg.max_seq_len)
+
+    nw = cfg.num_workers
+    tr_loader  = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True,
+                            num_workers=nw, pin_memory=False, drop_last=True)
+    val_loader = DataLoader(val_ds,   batch_size=cfg.batch_size, shuffle=False,
+                            num_workers=nw, pin_memory=False)
+
+    print(f"  Train batches: {len(tr_loader):,}   Val batches: {len(val_loader):,}")
+    return tr_loader, val_loader, set(tr_smi)
+
+
 def build_dataloaders(cfg: TrainConfig,
-                      tokenizer: CVAETokenizer
+                      tokenizer
                       ) -> tuple[DataLoader, DataLoader, set[str]]:
     """
     Build train and validation DataLoaders from configured data sources.
@@ -370,6 +475,10 @@ def build_dataloaders(cfg: TrainConfig,
     Returns (train_loader, val_loader, training_smiles_set).
     The training_smiles_set is used for novelty checking in validation.
     """
+    # SELFIES mode is fully separate so the SMILES path below is untouched.
+    if cfg.tokenizer_type == "selfies":
+        return _build_selfies_dataloaders(cfg, tokenizer)
+
     all_smi:   list[str]  = []
     all_props: list[np.ndarray] = []
     dataset_name = "none"
@@ -943,10 +1052,19 @@ def train(cfg: TrainConfig) -> None:
     use_amp = torch.cuda.is_available()
     print(f"[DEVICE] {device}  |  AMP: {'on' if use_amp else 'off (CPU)'}")
 
-    # Tokenizer
-    tokenizer = CVAETokenizer(TOKENIZER_PATH, max_len=cfg.max_seq_len)
+    # Tokenizer — BPE (SMILES) by default, or SELFIES when selected.
+    if cfg.tokenizer_type == "selfies":
+        from selfies_tokenizer import SelfiesTokenizer
+        sv_path = Path(cfg.selfies_vocab)
+        if not sv_path.exists():
+            sv_path = _ROOT / "tokenizer" / "genorova_selfies_vocab.json"
+        tokenizer = SelfiesTokenizer(str(sv_path))
+        print(f"[TOKEN] SELFIES tokenizer from {sv_path}")
+    else:
+        tokenizer = CVAETokenizer(TOKENIZER_PATH, max_len=cfg.max_seq_len)
+        print("[TOKEN] BPE (SMILES) tokenizer")
     cfg.vocab_size = tokenizer.vocab_size
-    print(f"[TOKEN] BPE vocab size: {cfg.vocab_size}")
+    print(f"[TOKEN] vocab size: {cfg.vocab_size}  max_seq_len: {cfg.max_seq_len}")
     criterion = nn.CrossEntropyLoss(
         ignore_index=tokenizer.pad_id,
         label_smoothing=cfg.label_smoothing,
@@ -1114,6 +1232,13 @@ def parse_args() -> TrainConfig:
                         help="Enable Weights & Biases logging")
     parser.add_argument("--max-rows",      type=int, default=0,
                         help="Cap dataset size (0=all); useful for quick smoke tests")
+    parser.add_argument("--tokenizer-type", choices=["bpe", "selfies"],
+                        default="bpe", dest="tokenizer_type",
+                        help="Molecule representation: 'bpe' (SMILES) or 'selfies'")
+    parser.add_argument("--selfies-vocab", type=str,
+                        default="genorova/tokenizer/genorova_selfies_vocab.json",
+                        dest="selfies_vocab",
+                        help="Path to SELFIES vocab JSON (used when --tokenizer-type=selfies)")
 
     a = parser.parse_args()
     data_path = Path(a.data_path).resolve() if a.data_path is not None else None
@@ -1146,6 +1271,10 @@ def parse_args() -> TrainConfig:
         checkpoint_dir=str(ckpt_dir) if ckpt_dir is not None else None,
         wandb_enabled=a.wandb,
         max_rows=a.max_rows,
+        tokenizer_type=a.tokenizer_type,
+        selfies_vocab=a.selfies_vocab,
+        # SELFIES sequences are short (max 55 tokens) -> use a tighter max_len.
+        max_seq_len=64 if a.tokenizer_type == "selfies" else MAX_SEQ_LEN,
     )
 
 
