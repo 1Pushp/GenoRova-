@@ -606,17 +606,23 @@ class StepLogger:
 # ===========================================================================
 
 def get_beta(global_step: int, cfg: TrainConfig, steps_per_epoch: int) -> float:
-    """Monotonic step-based KL beta warmup reaching 0.2 over the first 3 epochs.
+    """Monotonic step-based KL beta warmup reaching 0.08 over the first 6 epochs.
 
-    The previous 0.01 cap left KL almost unpenalized, so the encoder inflated
-    variance unboundedly (KL climbed 4->15->44 and pinned at the clamp) and the
-    latent space never became usable (valid% ~0%). Raising the ceiling to 0.2
-    gives KL real pressure (~200x stronger) so the encoder keeps variance
-    reasonable on its own, without relying on the KL/log_var clamps.
+    Run history that led here:
+    - beta_max=0.01 was too weak: KL was unpenalized, the encoder inflated
+      variance unboundedly (KL 4->15->44, pinned at the clamp), valid% ~0%.
+    - beta_max=0.2 was too strong: training was healthy through 4 epochs while
+      beta ramped (recon ~2.0, kl ~0.5), but once beta hit the full 0.2 the KL
+      term overpowered reconstruction (kl 0.5->15 while recon stayed flat) and
+      the decoder collapsed (recon 2.0->50).
+    - beta_max=0.08 is the sweet spot: ~8x stronger KL pressure than the
+      collapsed 0.01 run, but below the 0.2 destabilization point. The longer
+      6-epoch warmup keeps beta still climbing gently while training is most
+      fragile.
     """
-    # Warm up linearly from 0 to beta_max over the first 3 epochs, then hold.
-    beta_max = 0.2
-    beta_warmup_steps = steps_per_epoch * 3   # warm up over 3 epochs
+    # Warm up linearly from 0 to beta_max over the first 6 epochs, then hold.
+    beta_max = 0.08
+    beta_warmup_steps = steps_per_epoch * 6   # warm up over 6 epochs (gentler)
     beta = min(beta_max, (global_step / max(beta_warmup_steps, 1)) * beta_max)
     return beta
 
