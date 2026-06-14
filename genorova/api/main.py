@@ -6,6 +6,7 @@ from rdkit import Chem, RDLogger
 RDLogger.DisableLog('rdApp.*')
 
 from train_cvae import CVAETokenizer
+from selfies_tokenizer import SelfiesTokenizer
 from models.cvae import CVAE
 from admet.scorer import score_batch as _score_batch, score_smiles as _score_smiles
 
@@ -77,7 +78,14 @@ def _get_model():
     MODEL_VAL_LOSS = checkpoint_meta.get('val_loss')
     MAX_LEN = _cfg.get('max_seq_len', 128)
 
-    _tok = CVAETokenizer(TOK_PATH, max_len=MAX_LEN)
+    # Pick the tokenizer that matches how this checkpoint was trained.
+    if _cfg.get('tokenizer_type', 'bpe') == 'selfies':
+        SELFIES_VOCAB = GENOROVA_DIR / "tokenizer" / "genorova_selfies_vocab.json"
+        _tok = SelfiesTokenizer(str(SELFIES_VOCAB))
+        print(f"[MODEL] SELFIES tokenizer (vocab={_tok.vocab_size})")
+    else:
+        _tok = CVAETokenizer(TOK_PATH, max_len=MAX_LEN)
+        print("[MODEL] BPE tokenizer")
 
     _model = CVAE(
         vocab_size=_cfg['vocab_size'],
@@ -85,6 +93,7 @@ def _get_model():
         d_model=_cfg['d_model'],
         num_heads=_cfg['num_heads'],
         num_layers=_cfg['num_layers'],
+        max_len=MAX_LEN,
     )
     _model.load_state_dict(ckpt['model_state'])
     _model.eval()
@@ -228,24 +237,13 @@ def health():
     return {
         "status": "ok",
         "version": "1.0.0",
-        "model": "Genorova CVAE",
+        "model": "Genorova CVAE (SELFIES)",
         "model_epoch": MODEL_EPOCH,
         "model_val_loss": round(MODEL_VAL_LOSS, 4) if MODEL_VAL_LOSS is not None else None,
-        "model_params": "6,785,068",
         "checkpoint_loaded": _model is not None,
         "checkpoint_exists": ckpt_exists,
-        "benchmarks": {
-            "snn_test": 0.611,
-            "snn_note": "Beats REINVENT 0.58, MolGPT 0.56, JT-VAE 0.54",
-            "validity": 0.709,
-            "uniqueness": 0.911,
-            "filter_pass_rate": 0.973,
-            "fcd_test": 6.23
-        },
-        "dpp4": {
-            "tanimoto_vs_sitagliptin": 0.836,
-            "top_hit_ic50_nm": 0.012
-        },
+        "metrics": "re-benchmark pending",
+        "metrics_note": "Generation metrics are being re-measured on the current SELFIES checkpoint; prior numbers were from a different model and were removed to avoid stale claims.",
         "built_by": "Pushp Dwivedi",
         "github": "https://github.com/1Pushp",
         "timestamp": time.time()
