@@ -298,10 +298,7 @@ function ScoreTab({apiKey}) {
 // ── Benchmarks Tab ─────────────────────────────────────────
 function BenchmarksTab() {
   const rows = [
-    {model:'Genorova AI', valid:'70.9%', unique:'91.1%', snn:'0.611', fcd:'6.23', filters:'97.3%', isUs:true},
-    {model:'REINVENT',    valid:'96.8%', unique:'98.5%', snn:'0.58',  fcd:'1.84', filters:'~95%',  isUs:false},
-    {model:'MolGPT',      valid:'98.5%', unique:'96.6%', snn:'0.56',  fcd:'3.46', filters:'~94%',  isUs:false},
-    {model:'JT-VAE',      valid:'100%',  unique:'100%',  snn:'0.54',  fcd:'4.71', filters:'~97%',  isUs:false},
+    {model:'Genorova SELFIES (epoch 30)', valid:'~100%', unique:'~98%', snn:'pending', fcd:'pending', filters:'pending', isUs:true},
   ];
   return (
     <div>
@@ -356,60 +353,24 @@ function BenchmarksTab() {
         <div style={{background:'#021A12',border:'1px solid #02C39A',
           borderRadius:10,padding:16}}>
           <div style={{color:'#02C39A',fontWeight:'bold',fontSize:13,marginBottom:6}}>
-            ★ SNN/Test 0.611
+            MOSES re-benchmark in progress
           </div>
           <div style={{color:'#C8DCF0',fontSize:11,lineHeight:1.6}}>
-            Beats REINVENT (0.58), MolGPT (0.56), and JT-VAE (0.54).
-            Genorova molecules are closer to real validated drug compounds
-            than any published baseline.
+            SELFIES epoch 30: ~100% validity, 100% novelty, ~98% uniqueness on a
+            1,000-molecule sample. SNN/FCD and baseline comparisons pending
+            re-benchmark; prior numbers were from a different (BPE) model.
           </div>
         </div>
         <div style={{background:'#021A0A',border:'1px solid #22C55E',
           borderRadius:10,padding:16}}>
           <div style={{color:'#22C55E',fontWeight:'bold',fontSize:13,marginBottom:6}}>
-            ★ 97.3% Filter Pass Rate
+            Filter pass rate — pending re-benchmark
           </div>
           <div style={{color:'#C8DCF0',fontSize:11,lineHeight:1.6}}>
-            97.3% of generated molecules pass all medicinal chemistry
-            filters (PAINS, Lipinski, Veber). Higher than most published
-            generative models.
+            Medicinal-chemistry filter pass rate (PAINS, Lipinski, Veber) for
+            the SELFIES epoch 30 model is being re-measured; the prior figure
+            was from a different (BPE) model.
           </div>
-        </div>
-      </div>
-
-      <div style={{background:'#0F2545',border:'1px solid #163460',
-        borderRadius:10,padding:20}}>
-        <div style={{color:'#F5A623',fontWeight:'bold',fontSize:14,marginBottom:4}}>
-          DPP-4 Specialist — Diabetes Drug Discovery
-        </div>
-        <div style={{color:'#7A9BBF',fontSize:11,marginBottom:16}}>
-          Fine-tuned on 2,273 confirmed DPP-4 inhibitors from ChEMBL
-        </div>
-        <div style={{textAlign:'center',marginBottom:16}}>
-          <div style={{color:'#02C39A',fontSize:52,fontWeight:'bold',lineHeight:1}}>
-            0.836
-          </div>
-          <div style={{color:'#C8DCF0',fontSize:12,marginTop:6}}>
-            Tanimoto Similarity to Sitagliptin (FDA-Approved Diabetes Drug)
-          </div>
-        </div>
-        <div style={{margin:'16px 0'}}>
-          <div style={{display:'flex',justifyContent:'space-between',
-            color:'#7A9BBF',fontSize:10,marginBottom:4}}>
-            <span>0.0 — Completely Different</span>
-            <span>1.0 — Identical</span>
-          </div>
-          <div style={{background:'#163460',borderRadius:4,height:8,position:'relative'}}>
-            <div style={{background:'linear-gradient(90deg,#02C39A,#F5A623)',
-              width:'83.6%',height:'100%',borderRadius:4}}/>
-            <div style={{position:'absolute',top:-18,left:'83.6%',
-              transform:'translateX(-50%)',color:'#F5A623',
-              fontSize:10,fontWeight:'bold'}}>0.836</div>
-          </div>
-        </div>
-        <div style={{color:'#7A9BBF',fontSize:10,textAlign:'center',
-          fontStyle:'italic',marginTop:12}}>
-          Generated without being shown Sitagliptin's structure
         </div>
       </div>
     </div>
@@ -434,7 +395,7 @@ function App() {
             GENOROVA AI
           </div>
           <div style={{color:'#7A9BBF',fontSize:12,marginTop:2}}>
-            Generative Drug Discovery · epoch 19 · SNN/Test 0.61 (beats REINVENT)
+            Generative Drug Discovery · SELFIES CVAE · epoch 30 · ~100% validity · 100% novelty · MOSES benchmark in progress
           </div>
         </div>
         <div style={{display:'flex',alignItems:'center',gap:8}}>
@@ -453,11 +414,11 @@ function App() {
       {/* Stats bar */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:10,marginBottom:20}}>
         {[
-          {l:'Model',      v:'CVAE 6.78M'},
-          {l:'SNN/Test',   v:'0.61 ★',     c:'#02C39A'},
-          {l:'ADMET Pass', v:'97.3%',      c:'#22C55E'},
-          {l:'DPP-4 Hit',  v:'0.836 Tan',  c:'#F5A623'},
-          {l:'Epoch',      v:'19 / 0.978'},
+          {l:'Model',      v:'SELFIES CVAE'},
+          {l:'Validity',   v:'~100%',      c:'#02C39A'},
+          {l:'Novelty',    v:'100%',       c:'#22C55E'},
+          {l:'SNN/Test',   v:'pending',    c:'#F5A623'},
+          {l:'Epoch',      v:'30'},
         ].map(s=>(
           <div key={s.l} style={{background:'#0F2545',border:'1px solid #163460',
                                   borderRadius:8,padding:'8px 12px',textAlign:'center'}}>

@@ -126,13 +126,12 @@ CVAE_MODEL_CONTEXT = {
     "model": "Genorova CVAE v1.0",
     "epoch": _CHECKPOINT_META.get("epoch"),
     "val_loss": _CHECKPOINT_META.get("val_loss"),
-    "snn_test": 0.611,
-    "benchmark": "Beats REINVENT 0.58 on SNN/Test",
+    "metrics": "re-benchmark pending",
 }
 CVAE_TRUST_CONTEXT = {
-    "model_source": "Trained CVAE - 6.78M parameters",
-    "training_data": "10,873 drug-like molecules",
-    "validation": "MOSES benchmark suite",
+    "model_source": "Trained SELFIES CVAE (epoch 30) — parameter count: see model card",
+    "training_data": "500K-molecule MOSES v3 SELFIES dataset",
+    "validation": "MOSES benchmark suite (re-benchmark pending for epoch_030)",
     "disclaimer": "Computationally generated — not experimentally validated",
 }
 CVAE_LIMITATIONS = [
@@ -185,7 +184,7 @@ CONCEPTS = {
     ),
     "tanimoto": (
         "Tanimoto similarity is a 0 to 1 structural similarity measure between molecules. "
-        "Above 0.7 usually means similar, and 0.836 is very close structurally."
+        "Values above 0.7 usually indicate structurally similar molecules."
     ),
     "lipinski": (
         "Lipinski Rule of 5 checks molecular weight below 500, LogP below 5, hydrogen bond donors "
